@@ -20,6 +20,8 @@ using System;
 using System.Drawing;
 using System.Net;
 using System.Runtime.InteropServices;
+using System.Threading;
+using System.Threading.Tasks;
 using EveOPreview.Helper;
 using Serilog;
 
@@ -30,6 +32,7 @@ namespace EveOPreview.Services.Implementation
         private readonly IHookService _hookService;
         private readonly ILogger _logger;
         private readonly IProcessMonitor _processMonitor;
+        private CancellationTokenSource _wineActivation;
 
         #region Private constants
         private const int WINDOW_SIZE_THRESHOLD = 300;
@@ -69,8 +72,16 @@ namespace EveOPreview.Services.Implementation
 
         public void MakeApiCallsToSetForegroundAndFocus(IntPtr handle)
         {
+            _wineActivation?.Cancel();
             _logger.Verbose("WindowManager.MakeApiCallsToSetForegroundAndFocus: Setting foreground and focus for 0x{Handle:X}", handle);
             bool success = User32NativeMethods.SetForegroundWindow(handle);
+            // Mouse activation can succeed under Wine while a global hotkey lacks foreground permission.
+            uint window = !success && WineX11Capture.IsEnabled ? WineX11Capture.GetWindowId(handle) : 0;
+            if (window != 0)
+            {
+                _ = ActivateWineWindowAsync(handle, window);
+                return;
+            }
             User32NativeMethods.SetFocus(handle);
 
             if (!success)
@@ -114,6 +125,23 @@ namespace EveOPreview.Services.Implementation
             {
                 IsCurrentlySwitching = false;
             }
+        }
+
+        private async Task ActivateWineWindowAsync(IntPtr handle, uint window)
+        {
+            using var request = new CancellationTokenSource();
+            _wineActivation = request;
+            try
+            {
+                bool sent = await WineX11Capture.RequestActivationAsync(window, request.Token);
+                if (request.IsCancellationRequested) return;
+                if (sent)
+                    _logger.Verbose("Requested X11 activation of window 0x{Window:X} for HWND 0x{Handle:X}", window, handle);
+                else if (User32NativeMethods.IsWindow(handle))
+                    User32NativeMethods.SwitchToThisWindow(handle, false);
+            }
+            catch (Exception ex) { _logger.Error(ex, "Wine window activation failed for 0x{Handle:X}", handle); }
+            finally { if (_wineActivation == request) _wineActivation = null; }
         }
 
         public void MinimizeWindow(IntPtr handle, bool enableAnimation)

@@ -126,13 +126,15 @@ cd src/bin/wine-preview
 
 Set `WINEPREFIX` to EVE's prefix before launching. For Steam, set `STEAM_COMPAT_LAUNCHER_SERVICE=proton %command%` and run the companion inside EVE's container via [Valve's launcher service](https://github.com/ValveSoftware/Proton/blob/proton_11.0/docs/DEBUGGING-LINUX.md#getting-shell-inside-of-the-steam-runtime).
 
-Visible thumbnails target 30 FPS independently of discovery and retain the last frame when a client is minimized or capture fails. Names and stats render inside the thumbnail because Wine's transparent overlay HWND can cover the image. Enhanced graphics enables the existing Avalonia pulse and shake animations. Compatibility graphics retains the inline title and stats.
+Visible thumbnails target 30 FPS independently of discovery and retain the last frame when a client is minimized or capture fails. Large reductions use two XRender passes and send only the final thumbnail-sized image. Names and stats render inside the thumbnail because Wine's transparent overlay HWND can cover the image. Enhanced graphics enables the existing Avalonia pulse and shake animations. The Wine host uses Avalonia's software renderer and redirection surfaces for menus and drop-downs.
 
 For a desktop check, cover a running DX11 client, resize it, minimize and restore it, then use **Test visual alert** with Enhanced graphics selected. Verify the image continues updating through focus changes and the alert leaves the title and thumbnail position intact.
 
 ## Focus, switching, and prediction
 
 [WindowManager.ActivateWindow](../../Eve-O-Preview/Services/Implementation/WindowManager.cs) validates the HWND with IsWindow, issues the existing pipe wake, restores a minimized source asynchronously, then immediately calls SetForegroundWindow/SetFocus with the existing SwitchToThisWindow fallback. There is no WM_NULL responsiveness probe: a throttled client must receive the wake before any focus request, and must not be rejected because it is waiting in Present. IsCurrentlySwitching covers the synchronous attempt and is cleared in finally. Windows activation may still complete asynchronously in the target input queue.
+
+When Wine declines `SetForegroundWindow`, the companion requests `_NET_ACTIVE_WINDOW` for the client's XID. This lets the X11 window manager handle hotkey switches while an EVE client has focus. Foreground notifications and polling reconcile the highlight with the actual focus. See [EWMH activation requests](https://specifications.freedesktop.org/wm/latest/ar01s03.html).
 
 `SwitchActiveClient` handles the previous source: if `MinimizeInactiveClients` is enabled and the old title is not a priority client, minimize it without animation, then update active state/order. Merely switching to a non-EVE window does not run this path to minimize clients.
 

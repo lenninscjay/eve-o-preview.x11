@@ -60,8 +60,15 @@ static async Task Serve(TcpListener listener, CompositeCapture capture, byte[] t
                 uint window = BinaryPrimitives.ReadUInt32LittleEndian(request.AsSpan(CaptureProtocol.TokenSize));
                 int maxWidth = BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(CaptureProtocol.TokenSize + 4));
                 int maxHeight = BinaryPrimitives.ReadUInt16LittleEndian(request.AsSpan(CaptureProtocol.TokenSize + 6));
-                var frame = capture.TryCapture(window, maxWidth, maxHeight);
                 var header = new byte[CaptureProtocol.ResponseSize];
+                if (maxWidth == 0 && maxHeight == 0)
+                {
+                    header[0] = capture.RequestActivation(window) ? (byte)1 : (byte)0;
+                    await stream.WriteAsync(header, timeout.Token);
+                    continue;
+                }
+
+                var frame = capture.TryCapture(window, maxWidth, maxHeight);
                 if (frame is { } image)
                 {
                     BinaryPrimitives.WriteUInt16LittleEndian(header, (ushort)image.Width);

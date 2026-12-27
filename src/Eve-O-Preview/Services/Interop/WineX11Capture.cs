@@ -31,7 +31,9 @@ internal static class WineX11Capture
     [DllImport("user32.dll", EntryPoint = "GetPropW", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern nint GetProperty(nint window, string name);
 
-    internal static uint GetSourceWindow(nint source) => source == 0 || User32NativeMethods.IsIconic(source) ? 0
+    internal static uint GetSourceWindow(nint source) => source == 0 || User32NativeMethods.IsIconic(source) ? 0 : GetWindowId(source);
+
+    internal static uint GetWindowId(nint source) => source == 0 ? 0
         : unchecked((uint)GetProperty(source, "__wine_x11_whole_window").ToInt64());
 
     internal static async Task<Frame?> CaptureAsync(uint window, PreviewRect bounds, CancellationToken stopping)
@@ -45,28 +47,51 @@ internal static class WineX11Capture
         try
         {
             using var client = new TcpClient(AddressFamily.InterNetwork);
-            await client.ConnectAsync(IPAddress.Loopback, endpoint.Port, token).ConfigureAwait(false);
-            var stream = client.GetStream();
-            var request = new byte[CaptureProtocol.RequestSize];
-            endpoint.Token.CopyTo(request, 0);
-            BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(CaptureProtocol.TokenSize), window);
-            BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(CaptureProtocol.TokenSize + 4), (ushort)maxWidth);
-            BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(CaptureProtocol.TokenSize + 6), (ushort)maxHeight);
-            await stream.WriteAsync(request, token).ConfigureAwait(false);
-
-            var header = new byte[CaptureProtocol.ResponseSize];
-            await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
+            var header = await RequestAsync(client, endpoint, window, maxWidth, maxHeight, token).ConfigureAwait(false);
             int width = BinaryPrimitives.ReadUInt16LittleEndian(header);
             int height = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(2));
             if (width < 1 || width > maxWidth || height < 1 || height > maxHeight) return null;
             var pixels = new byte[width * height * CaptureProtocol.BytesPerPixel];
-            await stream.ReadExactlyAsync(pixels, token).ConfigureAwait(false);
+            await client.GetStream().ReadExactlyAsync(pixels, token).ConfigureAwait(false);
             return new Frame(width, height, pixels);
         }
         catch (Exception error) when (error is IOException or OperationCanceledException or SocketException)
         {
             return null;
         }
+    }
+
+    internal static async Task<bool> RequestActivationAsync(uint window, CancellationToken stopping)
+    {
+        if (Endpoint is not { } endpoint || window == 0) return false;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(350));
+        try
+        {
+            using var client = new TcpClient(AddressFamily.InterNetwork);
+            var header = await RequestAsync(client, endpoint, window, 0, 0, timeout.Token).ConfigureAwait(false);
+            return header[0] == 1;
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or SocketException)
+        {
+            return false;
+        }
+    }
+
+    private static async Task<byte[]> RequestAsync(TcpClient client, (int Port, byte[] Token) endpoint,
+        uint window, int width, int height, CancellationToken token)
+    {
+        await client.ConnectAsync(IPAddress.Loopback, endpoint.Port, token).ConfigureAwait(false);
+        var stream = client.GetStream();
+        var request = new byte[CaptureProtocol.RequestSize];
+        endpoint.Token.CopyTo(request, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(CaptureProtocol.TokenSize), window);
+        BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(CaptureProtocol.TokenSize + 4), (ushort)width);
+        BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(CaptureProtocol.TokenSize + 6), (ushort)height);
+        await stream.WriteAsync(request, token).ConfigureAwait(false);
+        var header = new byte[CaptureProtocol.ResponseSize];
+        await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
+        return header;
     }
 
     internal readonly record struct Frame(int Width, int Height, byte[] Pixels)

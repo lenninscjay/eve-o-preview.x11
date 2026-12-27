@@ -31,6 +31,25 @@ internal static class X11
         internal int ScaleX, XY, OffsetX, YX, ScaleY, OffsetY, WX, WY, ScaleW;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ClientMessage
+    {
+        internal int Type;
+        internal nuint Serial;
+        internal int SendEvent;
+        internal nint Display;
+        internal nuint Window, MessageType;
+        internal int Format;
+        internal nint Source, Timestamp, ActiveWindow, Unused1, Unused2;
+    }
+
+    // XEvent reserves 24 C longs on the Linux x64 host.
+    [StructLayout(LayoutKind.Explicit, Size = 192)]
+    internal struct Event
+    {
+        [FieldOffset(0)] internal ClientMessage Message;
+    }
+
     // Prefix of XImage through bits_per_pixel.
     [StructLayout(LayoutKind.Sequential)]
     internal struct ImageHeader
@@ -51,6 +70,8 @@ internal static class X11
     [DllImport(Core)] internal static extern int XFreePixmap(nint display, nuint pixmap);
     [DllImport(Core)] internal static extern nint XGetImage(nint display, nuint drawable, int x, int y, uint width, uint height, nuint planes, int format);
     [DllImport(Core)] internal static extern int XDestroyImage(nint image);
+    [DllImport(Core)] internal static extern nuint XInternAtom(nint display, string name, int onlyIfExists);
+    [DllImport(Core)] internal static extern int XSendEvent(nint display, nuint window, int propagate, nint eventMask, ref Event message);
 
     [DllImport(Composite)] internal static extern int XCompositeQueryVersion(nint display, out int major, out int minor);
     [DllImport(Composite)] internal static extern nuint XCompositeNameWindowPixmap(nint display, nuint window);

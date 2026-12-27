@@ -22,6 +22,7 @@ using EveOPreview.Presenters;
 using EveOPreview.Services;
 using EveOPreview.Services.Implementation;
 using EveOPreview.Services.Interface;
+using EveOPreview.Services.Interop;
 using EveOPreview.View;
 using EveOPreview.Input;
 using MediatR;
@@ -88,10 +89,17 @@ namespace EveOPreview
                 }
 
                 
-                AppBuilder.Configure<WorkspaceApp>()
-                    .UsePlatformDetect()
-                    .WithInterFont()
-                    .SetupWithClassicDesktopLifetime(args);
+                var builder = AppBuilder.Configure<WorkspaceApp>().UsePlatformDetect().WithInterFont();
+                if (WineX11Capture.IsEnabled)
+                {
+                    // Keep native popup windows for small thumbnails, but avoid Wine's DWM/ANGLE presentation path.
+                    builder.With(new Win32PlatformOptions
+                    {
+                        RenderingMode = [Win32RenderingMode.Software],
+                        CompositionMode = [Win32CompositionMode.RedirectionSurface]
+                    });
+                }
+                builder.SetupWithClassicDesktopLifetime(args);
                 handler.SetupDispatcherExceptionHandler();
                 var lifetime = (ClassicDesktopStyleApplicationLifetime)Avalonia.Application.Current.ApplicationLifetime;
                 lifetime.ShutdownMode = Avalonia.Controls.ShutdownMode.OnMainWindowClose;

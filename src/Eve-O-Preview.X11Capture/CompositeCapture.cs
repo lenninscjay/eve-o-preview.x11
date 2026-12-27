@@ -38,6 +38,27 @@ internal sealed class CompositeCapture : IDisposable
 
     internal readonly record struct Frame(int Width, int Height, byte[] Pixels);
 
+    internal bool RequestActivation(uint window)
+    {
+        if (window == 0 || XGetWindowAttributes(_display, window, out var attrs) == 0 || attrs.Root == window)
+            return false;
+        nuint activeWindow = XInternAtom(_display, "_NET_ACTIVE_WINDOW", onlyIfExists: 1);
+        if (activeWindow == 0) return false;
+
+        const int ClientMessageType = 33, PagerSource = 2;
+        const int SubstructureNotify = 1 << 19, SubstructureRedirect = 1 << 20;
+        // A task switcher asks the window manager to activate the exact XID.
+        var message = new Event
+        {
+            Message = new ClientMessage { Type = ClientMessageType, Display = _display, Window = window,
+                MessageType = activeWindow, Format = 32, Source = PagerSource }
+        };
+        _xError = false;
+        bool sent = XSendEvent(_display, attrs.Root, 0, SubstructureNotify | SubstructureRedirect, ref message) != 0;
+        XSync(_display, 0);
+        return sent && !_xError;
+    }
+
     internal Frame? TryCapture(uint window, int maxWidth, int maxHeight)
     {
         if (window == 0 || maxWidth is < 1 or > CaptureProtocol.MaxDimension || maxHeight is < 1 or > CaptureProtocol.MaxDimension)
@@ -60,9 +81,9 @@ internal sealed class CompositeCapture : IDisposable
 
         try
         {
-            double scale = Math.Min(1, Math.Min((double)maxWidth / attrs.Width, (double)maxHeight / attrs.Height));
-            int width = Math.Max(1, (int)(attrs.Width * scale));
-            int height = Math.Max(1, (int)(attrs.Height * scale));
+            // Match the thumbnail canvas, which fills its configured bounds.
+            int width = Math.Min(maxWidth, attrs.Width);
+            int height = Math.Min(maxHeight, attrs.Height);
             // Let XRender resolve the drawable at composite time. DXVK's Present
             // flip may replace the backing pixmap between naming and sampling it.
             return ScaleAndRead(window, format, attrs, width, height);
@@ -89,15 +110,10 @@ internal sealed class CompositeCapture : IDisposable
         nuint targetPicture = XRenderCreatePicture(_display, target, _rgb24, 0, 0);
         try
         {
-            var transform = new PictureTransform
-            {
-                ScaleX = (int)((long)attrs.Width * 65536 / width),
-                ScaleY = (int)((long)attrs.Height * 65536 / height),
-                ScaleW = 65536
-            };
-            XRenderSetPictureTransform(_display, sourcePicture, ref transform);
-            XRenderSetPictureFilter(_display, sourcePicture, "bilinear", 0, 0);
-            XRenderComposite(_display, CopySource, sourcePicture, 0, targetPicture, 0, 0, 0, 0, 0, 0, (uint)width, (uint)height);
+            if (attrs.Width > width * 2 || attrs.Height > height * 2)
+                Downsample(sourcePicture, targetPicture, attrs, width, height);
+            else
+                ScalePicture(sourcePicture, targetPicture, attrs.Width, attrs.Height, width, height);
 
             // Read back only the thumbnail-sized pixmap. The root is used solely
             // to allocate it on the right screen and is never read as a source.
@@ -128,6 +144,39 @@ internal sealed class CompositeCapture : IDisposable
             XRenderFreePicture(_display, sourcePicture);
             XFreePixmap(_display, target);
         }
+    }
+
+    private void Downsample(nuint source, nuint target, WindowAttributes attrs, int width, int height)
+    {
+        // A single bilinear lookup misses most source pixels at large scale ratios.
+        // Use a server-side intermediate so only the final thumbnail crosses the socket.
+        int middleWidth = Math.Min(Math.Min(attrs.Width, width * 2), CaptureProtocol.MaxDimension);
+        int middleHeight = Math.Min(Math.Min(attrs.Height, height * 2), CaptureProtocol.MaxDimension);
+        nuint pixmap = XCreatePixmap(_display, attrs.Root, (uint)middleWidth, (uint)middleHeight, 24);
+        nuint picture = XRenderCreatePicture(_display, pixmap, _rgb24, 0, 0);
+        try
+        {
+            ScalePicture(source, picture, attrs.Width, attrs.Height, middleWidth, middleHeight);
+            ScalePicture(picture, target, middleWidth, middleHeight, width, height);
+        }
+        finally
+        {
+            XRenderFreePicture(_display, picture);
+            XFreePixmap(_display, pixmap);
+        }
+    }
+
+    private void ScalePicture(nuint source, nuint target, int sourceWidth, int sourceHeight, int width, int height)
+    {
+        var transform = new PictureTransform
+        {
+            ScaleX = (int)((long)sourceWidth * 65536 / width),
+            ScaleY = (int)((long)sourceHeight * 65536 / height),
+            ScaleW = 65536
+        };
+        XRenderSetPictureTransform(_display, source, ref transform);
+        XRenderSetPictureFilter(_display, source, "bilinear", 0, 0);
+        XRenderComposite(_display, CopySource, source, 0, target, 0, 0, 0, 0, 0, 0, (uint)width, (uint)height);
     }
 
     public void Dispose()

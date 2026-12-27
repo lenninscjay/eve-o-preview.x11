@@ -35,6 +35,7 @@ public sealed class WindowsStaticPreviewBackend(
             _windows = windows; _destination = destination; _source = source;
             if (WineX11Capture.IsEnabled)
             {
+                RenderOptions.SetBitmapInterpolationMode(_image, BitmapInterpolationMode.HighQuality);
                 // Frame delivery has its own cadence so discovery and input keep their existing schedules.
                 _captureLifetime = new CancellationTokenSource();
                 _captureTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1d / 30) };
