@@ -152,6 +152,7 @@ internal static class Program
             Require(Capture(window, null) == beforeAlert, "Hide/show must not replay a stale alert.");
             CheckProtectedFrame(window, scene, output);
             CheckPlatformIcons(window, output);
+            CheckAlertLayer(window, scene);
             window.Close();
             Require(renderer.SceneRenderCount > 0, "The production portable renderer must actually draw.");
             Console.WriteLine("PASS: portable outlined titles/styles, marker-only state, stats, unchanged-state idle, compositor pulse/shake, expiration, clear/hide recovery, fixed alert clipping and bounds-only updates.");
@@ -164,6 +165,27 @@ internal static class Program
     private static void Require(bool condition, string message)
     {
         if (!condition) throw new InvalidOperationException(message);
+    }
+
+    private static void CheckAlertLayer(AvaloniaPreviewOverlayWindow window, OverlayScene scene)
+    {
+        using var layer = new AvaloniaPreviewOverlay(drawScene: false);
+        window.ResizePixels(new PreviewSize(200, 100));
+        window.Content = layer;
+        layer.Resize(new PreviewSize(200, 100));
+        Flush();
+        string baseline = Capture(window, null);
+
+        layer.SetScene(scene with { DamageTint = 0x50FF2233 });
+        Flush();
+        Require(Capture(window, null) == baseline, "The alert layer must leave titles, stats and damage tint to its host.");
+        layer.ShowAlert(new PreviewAlert(DurationSeconds: 3, Intensity: 0.7, ReducedMotion: true));
+        Thread.Sleep(50); Flush();
+        Require(Capture(window, null) != baseline, "The alert-only layer must still draw a pulse.");
+        layer.SetVisible(false); Flush();
+        layer.SetVisible(true); Flush();
+        Require(Capture(window, null) == baseline, "Hiding the inline layer must clear an active alert.");
+        window.Content = window.Renderer;
     }
 
     private static void CheckPlatformIcons(AvaloniaPreviewOverlayWindow window, string output)

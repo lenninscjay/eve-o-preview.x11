@@ -18,25 +18,31 @@ public sealed class AvaloniaPreviewOverlay : Panel, IOverlayRenderer
     private readonly SceneCanvas _sceneCanvas = new();
     private readonly AlertCanvas _alertCanvas = new();
     private readonly Border _damageTint = new() { IsVisible = false, IsHitTestVisible = false };
+    private readonly bool _drawScene;
     private uint? _damageColor;
     private PreviewSize _pixelSize;
     private TopLevel? _root;
     private bool _disposed;
     private double _renderScale = 1;
 
-    public AvaloniaPreviewOverlay()
+    public AvaloniaPreviewOverlay() : this(drawScene: true) { }
+
+    // An inline host can supply its own title, stats and damage tint above this alert layer.
+    public AvaloniaPreviewOverlay(bool drawScene)
     {
+        _drawScene = drawScene;
         ClipToBounds = true;
         IsHitTestVisible = false;
-        Children.Add(_damageTint);
+        if (_drawScene) Children.Add(_damageTint);
         Children.Add(_alertCanvas);
-        Children.Add(_sceneCanvas);
+        if (_drawScene) Children.Add(_sceneCanvas);
         AttachedToVisualTree += OnAttached;
         DetachedFromVisualTree += OnDetached;
     }
 
-    public OverlayCapabilities Capabilities => OverlayCapabilities.Title | OverlayCapabilities.CycleMarker
-        | OverlayCapabilities.Stats | OverlayCapabilities.Pulse | OverlayCapabilities.Shake
+    public OverlayCapabilities Capabilities => (_drawScene
+        ? OverlayCapabilities.Title | OverlayCapabilities.CycleMarker | OverlayCapabilities.Stats : OverlayCapabilities.None)
+        | OverlayCapabilities.Pulse | OverlayCapabilities.Shake
         | OverlayCapabilities.CompositorAnimations;
 
     // Counts UI drawing operations, not GPU presentations or compositor animation frames.
@@ -56,13 +62,14 @@ public sealed class AvaloniaPreviewOverlay : Panel, IOverlayRenderer
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(scene);
+        _alertCanvas.SetAlertBounds(scene.AlertBounds);
+        if (!_drawScene) return;
         if (_damageColor != scene.DamageTint)
         {
             _damageColor = scene.DamageTint;
             _damageTint.Background = scene.DamageTint is { } tint ? Brush(tint) : null;
             _damageTint.IsVisible = scene.DamageTint.HasValue;
         }
-        _alertCanvas.SetAlertBounds(scene.AlertBounds);
         _damageTint.Opacity = Math.Clamp(scene.DamageFlashIntensity, 0, 1);
         _sceneCanvas.SetScene(scene);
     }
@@ -162,7 +169,7 @@ public sealed class AvaloniaPreviewOverlay : Panel, IOverlayRenderer
         _renderScale = _root?.RenderScaling ?? 1;
         Width = _pixelSize.Width / _renderScale;
         Height = _pixelSize.Height / _renderScale;
-        _sceneCanvas.SetPixelSize(_pixelSize, _renderScale);
+        if (_drawScene) _sceneCanvas.SetPixelSize(_pixelSize, _renderScale);
         _alertCanvas.SetPixelSize(_pixelSize, _renderScale);
     }
 

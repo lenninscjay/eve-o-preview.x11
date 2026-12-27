@@ -45,7 +45,7 @@ namespace EveOPreview.View;
 /// <summary>
 /// Avalonia owns the top-level lifetime and input. Persisted/native geometry remains
 /// physical pixels; WindowsPreviewWindowAdapter is the only pixel/DIP boundary.
-/// The image HWND and separately owned overlay HWND never change on refresh.
+/// Refresh preserves the image HWND and any separately owned overlay HWND.
 /// </summary>
 public abstract partial class ThumbnailView : Window, IThumbnailView, IDisposable
 {
@@ -141,7 +141,7 @@ public abstract partial class ThumbnailView : Window, IThumbnailView, IDisposabl
         _native = new(this);
         Win32Properties.AddWndProcHookCallback(this, NativeMessages);
         ClientSize = new(153, 89);
-        _overlay = new(this);
+        _overlay = CreateOverlay(OverlayRendererKind.Legacy);
         _native.SetOpacity(_opacity);
         _overlay.Opacity = .55;
 
@@ -507,6 +507,11 @@ public abstract partial class ThumbnailView : Window, IThumbnailView, IDisposabl
         _isOverlayVisible = true;
         _overlay.RestoreGraphicsVisibility();
         if (!_native.Restore(topmost: true, raise: true)) return false;
+        if (_overlay.IsInline)
+        {
+            ZOrderChanged?.Invoke();
+            return true;
+        }
         const uint flags = InteropConstants.SWP_NOMOVE | InteropConstants.SWP_NOSIZE
             | InteropConstants.SWP_NOACTIVATE | InteropConstants.SWP_SHOWWINDOW | InteropConstants.SWP_NOOWNERZORDER;
         if (User32NativeMethods.IsIconic(_overlay.Handle))
@@ -622,9 +627,7 @@ public abstract partial class ThumbnailView : Window, IThumbnailView, IDisposabl
     {
         if (_isOverlayVisible && !forceRefresh) return;
         _overlay.EnableOverlayLabel(IsOverlayEnabled);
-        var bounds = _native.ClientScreenBounds;
-        _overlay.Size = bounds.Size;
-        _overlay.Location = bounds.Location;
+        _overlay.SetPreviewBounds(_native.ClientScreenBounds);
         if (!_isOverlayVisible && IsVisible)
         {
             _overlay.Show();
@@ -644,11 +647,16 @@ public abstract partial class ThumbnailView : Window, IThumbnailView, IDisposabl
 
     public void SetOverlayRenderer(OverlayRendererKind kind)
     {
+        if (_overlay.IsInline)
+        {
+            _overlay.SetInlineAlertsEnabled(kind == OverlayRendererKind.NativeComposition);
+            return;
+        }
         if (_overlay.RendererKind == kind) return;
         var scene = _overlay.Scene;
         bool wasVisible = _isOverlayVisible;
         _overlay.Dispose();
-        _overlay = new(this, kind);
+        _overlay = CreateOverlay(kind);
         _overlay.SetOverlayLabel(Title.Replace("EVE - ", ""));
         if (_titleFontSettings != null) _overlay.SetOverlayFont(_titleFontSettings);
         _overlay.EnableOverlayLabel(IsOverlayEnabled);
@@ -664,6 +672,9 @@ public abstract partial class ThumbnailView : Window, IThumbnailView, IDisposabl
         _isHighlightChanged = true;
         if (wasVisible && IsActive) RefreshAppearance(true);
     }
+
+    private ThumbnailOverlay CreateOverlay(OverlayRendererKind kind) =>
+        new(this, kind, WineX11Capture.IsEnabled ? ImageSurface : null);
 
     public void SetOverlayStats(IReadOnlyList<OverlayStat> stats) => _overlay.SetStats(stats);
     public void SetOverlayStats(IReadOnlyList<OverlayStat> stats, OverlayStatsStyle style) => _overlay.SetStats(stats, style);

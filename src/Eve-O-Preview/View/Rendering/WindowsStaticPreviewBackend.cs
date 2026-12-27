@@ -1,13 +1,17 @@
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using EveOPreview.Preview;
 using EveOPreview.Services;
+using EveOPreview.Services.Interop;
 
 namespace EveOPreview.View.Rendering;
 
-/// <summary>Compatibility capture retains one bitmap in an input-transparent Avalonia image.</summary>
+/// <summary>Captured previews retain one bitmap in an input-transparent Avalonia image.</summary>
 public sealed class WindowsStaticPreviewBackend(
     IWindowManager windows, Canvas destination, Func<PreviewClientId, IntPtr> source) : IPreviewBackend
 {
@@ -19,13 +23,23 @@ public sealed class WindowsStaticPreviewBackend(
         private readonly Canvas _destination;
         private readonly Func<IntPtr> _source;
         private readonly Image _image = new() { IsHitTestVisible = false, Stretch = Stretch.Fill };
+        private readonly CancellationTokenSource _captureLifetime;
+        private readonly DispatcherTimer _captureTimer;
         private PreviewRect _bounds;
         private TopLevel _topLevel;
+        private Task _capture;
         private bool _disposed;
         public PreviewCapabilities Capabilities => PreviewCapabilities.CapturedImage;
         public Session(IWindowManager windows, Canvas destination, Func<IntPtr> source)
         {
             _windows = windows; _destination = destination; _source = source;
+            if (WineX11Capture.IsEnabled)
+            {
+                // Frame delivery has its own cadence so discovery and input keep their existing schedules.
+                _captureLifetime = new CancellationTokenSource();
+                _captureTimer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(1d / 30) };
+                _captureTimer.Tick += CaptureTick;
+            }
             destination.Children.Add(_image);
             _image.AttachedToVisualTree += Attached;
             _image.DetachedFromVisualTree += Detached;
@@ -34,6 +48,7 @@ public sealed class WindowsStaticPreviewBackend(
         private void Attached(object sender, Avalonia.VisualTreeAttachmentEventArgs args) => AttachRoot();
         private void Detached(object sender, Avalonia.VisualTreeAttachmentEventArgs args)
         {
+            _captureTimer?.Stop();
             if (_topLevel != null) _topLevel.ScalingChanged -= ScalingChanged;
             _topLevel = null;
         }
@@ -61,12 +76,36 @@ public sealed class WindowsStaticPreviewBackend(
         public void Refresh(bool maintenance)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            if (_captureTimer != null)
+            {
+                if (!_captureTimer.IsEnabled && _topLevel?.IsVisible == true) _captureTimer.Start();
+                return;
+            }
             if (!maintenance) return;
             using var captured = _windows.GetStaticThumbnail(_source());
             if (captured == null) return;
-            // This is the explicitly selected compatibility backend, never the DWM path.
             using var converted = captured is System.Drawing.Bitmap ? null : new System.Drawing.Bitmap(captured);
-            var replacement = WindowsBitmap.Copy(captured as System.Drawing.Bitmap ?? converted);
+            ReplaceImage(WindowsBitmap.Copy(captured as System.Drawing.Bitmap ?? converted));
+        }
+        private void CaptureTick(object sender, EventArgs args)
+        {
+            if (_topLevel?.IsVisible != true)
+            {
+                _captureTimer.Stop();
+                return;
+            }
+            // Drop timer ticks while a frame is pending so slow clients cannot queue stale frames.
+            if (_capture == null || _capture.IsCompleted) _capture = RefreshX11Async(_captureLifetime.Token);
+        }
+        private async Task RefreshX11Async(CancellationToken stopping)
+        {
+            var window = WineX11Capture.GetSourceWindow(_source());
+            var frame = await WineX11Capture.CaptureAsync(window, _bounds, stopping);
+            if (!_disposed && _topLevel?.IsVisible == true && frame is { } captured && WineX11Capture.GetSourceWindow(_source()) == window)
+                ReplaceImage(captured.ToBitmap());
+        }
+        private void ReplaceImage(Bitmap replacement)
+        {
             var previous = _image.Source as Bitmap;
             _image.Source = replacement; previous?.Dispose();
         }
@@ -74,6 +113,13 @@ public sealed class WindowsStaticPreviewBackend(
         {
             if (_disposed) return;
             _disposed = true;
+            if (_captureTimer != null)
+            {
+                _captureTimer.Stop();
+                _captureTimer.Tick -= CaptureTick;
+                _captureLifetime.Cancel();
+                _captureLifetime.Dispose();
+            }
             if (_topLevel != null) _topLevel.ScalingChanged -= ScalingChanged;
             _image.AttachedToVisualTree -= Attached; _image.DetachedFromVisualTree -= Detached;
             (_image.Source as Bitmap)?.Dispose(); _image.Source = null;

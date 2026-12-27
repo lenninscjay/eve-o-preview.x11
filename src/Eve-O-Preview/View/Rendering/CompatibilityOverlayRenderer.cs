@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using EveOPreview.Preview;
+using EveOPreview.UI.Previews;
 
 namespace EveOPreview.View.Rendering;
 
@@ -18,6 +19,7 @@ internal sealed class CompatibilityOverlayRenderer : Canvas, IOverlayRenderer
     private readonly Border _tint = new() { IsHitTestVisible = false };
     private readonly Image _title = new() { IsHitTestVisible = false, Stretch = Stretch.Fill };
     private readonly Image _stats = new() { IsHitTestVisible = false, Stretch = Stretch.Fill };
+    private AvaloniaPreviewOverlay _alerts;
     private OverlayScene _scene = new();
     private PreviewSize _size;
     private bool _disposed, _initialized;
@@ -42,11 +44,13 @@ internal sealed class CompatibilityOverlayRenderer : Canvas, IOverlayRenderer
             _topLevel = null;
         };
     }
-    public OverlayCapabilities Capabilities => OverlayCapabilities.Title | OverlayCapabilities.CycleMarker | OverlayCapabilities.Stats;
+    public OverlayCapabilities Capabilities => OverlayCapabilities.Title | OverlayCapabilities.CycleMarker
+        | OverlayCapabilities.Stats | (_alerts?.Capabilities ?? OverlayCapabilities.None);
     public void Resize(PreviewSize size)
     {
         if (_size == size) return;
         _size = size;
+        _alerts?.Resize(size);
         UpdateAssets(true, true);
         UpdateScale();
     }
@@ -59,6 +63,7 @@ internal sealed class CompatibilityOverlayRenderer : Canvas, IOverlayRenderer
             || _scene.SubtitlePlacement != scene.SubtitlePlacement || _scene.SubtitleFontSize != scene.SubtitleFontSize
             || _scene.ShowTitle != scene.ShowTitle || _scene.CycleSkipped != scene.CycleSkipped;
         _scene = scene;
+        _alerts?.SetScene(scene);
         _initialized = true;
         UpdateAssets(titleChanged, statsChanged);
         _title.Opacity = 1;
@@ -66,9 +71,32 @@ internal sealed class CompatibilityOverlayRenderer : Canvas, IOverlayRenderer
         _tint.Opacity = scene.DamageFlashIntensity;
     }
     public void SetOpacity(double opacity) => Opacity = opacity;
-    public void SetVisible(bool visible) => IsVisible = visible;
-    public void ShowAlert(PreviewAlert alert) { } // Compatibility graphics has no synthetic compositor alerts.
-    public void ClearAlerts() { }
+    public void SetVisible(bool visible)
+    {
+        if (!visible) ClearAlerts();
+        IsVisible = visible;
+    }
+    public void ShowAlert(PreviewAlert alert) => _alerts?.ShowAlert(alert);
+    public void ClearAlerts() => _alerts?.ClearAlerts();
+
+    internal void SetAlertsEnabled(bool enabled)
+    {
+        if (enabled == (_alerts != null)) return;
+        if (enabled)
+        {
+            _alerts = new AvaloniaPreviewOverlay(drawScene: false);
+            _alerts.Resize(_size);
+            _alerts.SetScene(_scene);
+            // Place finite alerts over the damage wash and behind title and stat glyphs.
+            Children.Insert(1, _alerts);
+        }
+        else
+        {
+            Children.Remove(_alerts);
+            _alerts.Dispose();
+            _alerts = null;
+        }
+    }
     private void ScalingChanged(object sender, EventArgs args) => UpdateScale();
     private void UpdateScale()
     {
@@ -124,6 +152,7 @@ internal sealed class CompatibilityOverlayRenderer : Canvas, IOverlayRenderer
     {
         if (_disposed) return;
         _disposed = true;
+        SetAlertsEnabled(false);
         if (_topLevel != null) _topLevel.ScalingChanged -= ScalingChanged;
         foreach (var image in new[] { _title, _stats }) { (image.Source as Bitmap)?.Dispose(); image.Source = null; }
     }

@@ -12,6 +12,7 @@ artifact paths, performance limits and outstanding acceptance gates.
 | [Application](../../Eve-O-Preview/Eve-O-Preview.csproj) | net10.0-windows, Avalonia desktop lifetime and all shipping windows. Windows adapters retain DWM, DirectComposition and global input. Debug is x64; publishing uses win-x64. No Forms/WPF runtime or Robin project reference. |
 | [Portable UI](../../Eve-O-Preview.UI/Eve-O-Preview.UI.csproj) | net10.0 Avalonia workspace and palettes, with no process/HWND contract. |
 | [Preview contracts](../../Eve-O-Preview.Preview/Eve-O-Preview.Preview.csproj) | Toolkit-independent image/scene contracts and physical-pixel snap session. |
+| [X11 capture companion](../../Eve-O-Preview.X11Capture/Eve-O-Preview.X11Capture.csproj) | Linux .NET 10 launcher and thumbnail capture for the Windows application under Wine. See the [Wine build and desktop check](windows-and-thumbnails.md#wine-and-xwayland-capture). |
 | [UI smoke](../../tests/Eve-O-Preview.UI.Smoke/Eve-O-Preview.UI.Smoke.csproj) | Headless/Skia workspace renders using a controlled backend. |
 | [Portable overlay smoke](../../tests/Eve-O-Preview.Preview.Smoke/Eve-O-Preview.Preview.Smoke.csproj) | Retained scenes and finite animations; does not establish Linux capture/hosting. |
 | [Renderer harness](../../tests/Preview.RenderingSmoke/README.md) | Opt-in synthetic/live production image and overlay checks. Desktop readback/performance require an interactive desktop. |

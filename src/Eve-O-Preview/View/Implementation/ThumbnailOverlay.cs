@@ -13,22 +13,33 @@ using Color = System.Drawing.Color;
 
 namespace EveOPreview.View;
 
-/// <summary>Avalonia owns this transparent, nonactivating overlay top-level. The Windows
-/// compositor retains native assets independently of the paired DWM image window.</summary>
+/// <summary>Windows presents the overlay in its own top-level. The Wine capture
+/// host draws the compatibility overlay inside the image window.</summary>
 public class ThumbnailOverlay : Window, IDisposable
 {
     private readonly Window _owner;
     private readonly WindowsPreviewWindowAdapter _native;
+    private readonly Canvas _inlineSurface;
     private OverlayRendererKind _rendererKind;
     private IOverlayRenderer _renderer;
     private OverlayScene _scene = new();
+    private Size _inlineSize;
     private double _overlayOpacity = 1;
+    private bool _inlineVisible;
+    private bool _inlineAlertsEnabled;
     private bool _disposed;
     private bool _rendererStateDirty = true;
 
     public ThumbnailOverlay(Window owner, OverlayRendererKind rendererKind = OverlayRendererKind.Legacy)
+        : this(owner, rendererKind, null) { }
+
+    internal ThumbnailOverlay(Window owner, OverlayRendererKind rendererKind, Canvas inlineSurface)
     {
-        _owner = owner; _rendererKind = rendererKind;
+        _owner = owner;
+        _inlineSurface = inlineSurface;
+        _rendererKind = inlineSurface == null ? rendererKind : OverlayRendererKind.Legacy;
+        // Wine's DWM transparency stub leaves a separate overlay window opaque.
+        if (_inlineSurface != null) return;
         Title = "EVE-O Preview overlay";
         SystemDecorations = SystemDecorations.None;
         ShowInTaskbar = false; ShowActivated = false; CanResize = false;
@@ -39,16 +50,29 @@ public class ThumbnailOverlay : Window, IDisposable
         Closed += (_, _) => ReleaseResources();
         SizeChanged += (_, _) => ResizeRenderer();
     }
-    public IntPtr Handle => _native.Handle;
+    public IntPtr Handle => _native?.Handle ?? IntPtr.Zero;
     public bool IsHandleCreated => Handle != IntPtr.Zero;
     public bool IsDisposed => _disposed;
-    public bool Visible => IsVisible;
-    public bool TopMost { get => Topmost; set => Topmost = value; }
+    internal bool IsInline => _inlineSurface != null;
+    public bool Visible => IsInline ? _inlineVisible : IsVisible;
+    public bool TopMost { get => Topmost; set { if (!IsInline) Topmost = value; } }
     public Point Location { get => _native.Location; set => _native.Location = value; }
     public Size Size { get => _native.Size; set => _native.Size = value; }
     public new Size ClientSize { get => _native.ClientSize; set => _native.ClientSize = value; }
     public Point PointToScreen(Point point) => _native.PointToScreen(point);
     public Point PointToClient(Point point) => _native.PointToClient(point);
+    internal void SetPreviewBounds(Rectangle bounds)
+    {
+        if (_inlineSurface == null)
+        {
+            Size = bounds.Size;
+            Location = bounds.Location;
+        }
+        else
+        {
+            _inlineSize = bounds.Size;
+        }
+    }
     public OverlayRendererKind RendererKind => _rendererKind;
     internal OverlayScene Scene => _scene;
     public OverlayCapabilities GraphicsCapabilities => _renderer?.Capabilities ?? (OverlayCapabilities.Title | OverlayCapabilities.CycleMarker);
@@ -59,7 +83,7 @@ public class ThumbnailOverlay : Window, IDisposable
         set
         {
             _overlayOpacity = double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 1;
-            if (!IsVisible) _rendererStateDirty = true;
+            if (!Visible) _rendererStateDirty = true;
             else Render(r => r.SetOpacity(_overlayOpacity));
         }
     }
@@ -86,12 +110,26 @@ public class ThumbnailOverlay : Window, IDisposable
     public override void Show()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (!IsVisible) { if (_owner != null && _owner.IsVisible) base.Show(_owner); else base.Show(); }
-        _native.EnsureStyles(); EnsureRenderer();
+        if (_inlineSurface != null)
+        {
+            _inlineVisible = true;
+        }
+        else
+        {
+            if (!IsVisible) { if (_owner != null && _owner.IsVisible) base.Show(_owner); else base.Show(); }
+            _native.EnsureStyles();
+        }
+        EnsureRenderer();
         if (_rendererStateDirty) ApplyRendererState();
         Render(r => r.SetVisible(true));
     }
-    public override void Hide() { if (_disposed) return; Render(r => r.SetVisible(false)); base.Hide(); }
+    public override void Hide()
+    {
+        if (_disposed) return;
+        Render(r => r.SetVisible(false));
+        if (_inlineSurface != null) _inlineVisible = false;
+        else base.Hide();
+    }
     public void Refresh() => ResizeRenderer();
     public void RestoreGraphicsVisibility()
     {
@@ -99,7 +137,12 @@ public class ThumbnailOverlay : Window, IDisposable
         Render(r => r.SetVisible(true));
     }
     public void ClearAlerts() => Render(r => r.ClearAlerts());
-    public void ShowAlert(PreviewAlert alert) { if (IsVisible && !_disposed) Render(r => r.ShowAlert(alert.Normalize())); }
+    public void ShowAlert(PreviewAlert alert) { if (Visible && !_disposed) Render(r => r.ShowAlert(alert.Normalize())); }
+    internal void SetInlineAlertsEnabled(bool enabled)
+    {
+        _inlineAlertsEnabled = enabled;
+        if (_renderer is CompatibilityOverlayRenderer renderer) renderer.SetAlertsEnabled(enabled);
+    }
     private void EnsureRenderer()
     {
         if (_renderer != null || _disposed) return;
@@ -114,19 +157,32 @@ public class ThumbnailOverlay : Window, IDisposable
     protected virtual IOverlayRenderer CreateNativeRenderer(IntPtr handle) => new NativeCompositionOverlayRenderer(handle);
     private void ApplyRendererState()
     {
-        if (_renderer == null || !IsVisible) return;
+        if (_renderer == null || !Visible) return;
         _rendererStateDirty = false;
         Render(r =>
         {
-            var size = ClientSize;
+            var size = _inlineSurface == null ? ClientSize : _inlineSize;
             r.Resize(new PreviewSize(size.Width, size.Height)); r.SetScene(_scene);
             r.SetOpacity(_overlayOpacity); r.SetVisible(true);
         });
     }
     private void CreateCompatibilityRenderer()
     {
-        var renderer = new CompatibilityOverlayRenderer(); _renderer = renderer; Content = renderer;
-        if (IsVisible) StartRendering();
+        var renderer = new CompatibilityOverlayRenderer();
+        _renderer = renderer;
+        if (_inlineSurface != null)
+        {
+            // The bitmap session can replace its image independently. Keep the
+            // click-through overlay above it within the same thumbnail surface.
+            renderer.ZIndex = 1;
+            renderer.SetAlertsEnabled(_inlineAlertsEnabled);
+            _inlineSurface.Children.Add(renderer);
+        }
+        else
+        {
+            Content = renderer;
+            if (IsVisible) StartRendering();
+        }
     }
     private void UseCompatibilityRenderer(Exception ex)
     {
@@ -152,15 +208,15 @@ public class ThumbnailOverlay : Window, IDisposable
     }
     private void ResizeRenderer()
     {
-        if (_native == null) return;
-        if (!IsVisible) { _rendererStateDirty = true; return; }
-        var size = ClientSize; Render(r => r.Resize(new PreviewSize(size.Width, size.Height)));
+        if (!Visible) { _rendererStateDirty = true; return; }
+        var size = _inlineSurface == null ? ClientSize : _inlineSize;
+        Render(r => r.Resize(new PreviewSize(size.Width, size.Height)));
     }
     private void SetScene(OverlayScene scene)
     {
         if (_scene == scene) return;
         _scene = scene;
-        if (!IsVisible) _rendererStateDirty = true;
+        if (!Visible) _rendererStateDirty = true;
         else Render(r => r.SetScene(scene));
     }
     public void SetOverlayLabel(string label) => SetScene(_scene with { Title = label });
@@ -195,6 +251,10 @@ public class ThumbnailOverlay : Window, IDisposable
     private void ReleaseResources()
     {
         if (_disposed) return;
-        _disposed = true; _renderer?.Dispose(); _renderer = null; _native.Dispose();
+        _disposed = true;
+        if (_renderer is Control control) _inlineSurface?.Children.Remove(control);
+        _renderer?.Dispose();
+        _renderer = null;
+        _native?.Dispose();
     }
 }

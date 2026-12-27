@@ -34,10 +34,7 @@ uses the configured font em-size without point-to-DIP conversion. Avalonia 11.3.
 outlined text geometry did not preserve underline/strikeout in the verified smoke path,
 so those styles use explicit vector decoration rectangles with the same fill and outline.
 
-Linux capture, Wine window activation and native X11/Wayland behavior remain unimplemented
-and unverified. The 2026-09-08 environment probe found WSL not installed and no Docker or
-Bash executable. No distribution was installed or system configuration changed. A portable
-UI build and headless renderer are not a working Linux EVE client backend.
+The [Wine/XWayland host](../../docs/ai/windows-and-thumbnails.md#wine-and-xwayland-capture) embeds the alert layer in the thumbnail window and renders titles and stats through the existing glyph renderer. Capture and activation under Wine require a desktop test.
 
 See the [portable smoke runner](../../tests/Eve-O-Preview.Preview.Smoke/README.md) and
 [technology review](../../docs/ai/preview-rendering-review.md) for validation boundaries.

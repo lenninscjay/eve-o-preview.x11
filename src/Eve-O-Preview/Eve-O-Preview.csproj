@@ -64,6 +64,7 @@
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="app.manifest" />
+    <Compile Include="..\Eve-O-Preview.X11Capture\CaptureProtocol.cs" Link="Services\Interop\CaptureProtocol.cs" />
     <EmbeddedResource Include="Resources\LogCatalog.json" />
     <Content Include="LICENSE.txt">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>

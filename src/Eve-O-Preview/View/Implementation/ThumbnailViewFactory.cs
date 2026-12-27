@@ -18,6 +18,7 @@ using System;
 using System.Drawing;
 using EveOPreview.Configuration;
 using EveOPreview.Configuration.Implementation;
+using EveOPreview.Services.Interop;
 using EveOPreview.View.Rendering;
 using System.Collections.Generic;
 using System.Linq;
@@ -62,7 +63,7 @@ namespace EveOPreview.View
 
         public IThumbnailView Create(IntPtr id, string title, Size size)
         {
-            IThumbnailView view = this._configuration.EnableCompatibilityMode
+            IThumbnailView view = WineX11Capture.IsEnabled || this._configuration.EnableCompatibilityMode
                 ? (IThumbnailView)this._controller.Create<StaticThumbnailView>()
                 : (IThumbnailView)this._controller.Create<LiveThumbnailView>();
 

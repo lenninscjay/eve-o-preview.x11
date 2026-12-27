@@ -111,7 +111,24 @@ The factory reads the current `EnableCompatibilityMode` when creating each view.
 
 `PrintWindow` is synchronous; the settings sample runs it on its existing background task and does not recapture during edits. Compatibility mode retains its synchronous forced-refresh schedule; this is separate from normal DWM preview rendering. The `WorkspacePreviewRenderingTests` covered-client scenario verifies actual client/child pixels under another opaque window, no focus change, and no image for unsupported, closed or minimized targets. Real background-EVE capture must be checked separately from private-desktop GDI tests.
 
-`WindowsStaticPreviewBackend` owns an Avalonia image with hit testing disabled, hosted in the preview's `ImageSurface` canvas. Its bitmap upload belongs only to compatibility capture. The separate overlay HWND returns `HTTRANSPARENT`, so image, title and overlay share the preview's gesture route.
+### Wine and XWayland capture
+
+Launch Preview through `Eve-O-Preview.X11Capture` to capture windowed or borderless DX11 clients using Wine's X11 driver. Preview and EVE share the Wine prefix, wineserver and X11 display. The companion captures the redirected window with XRender because Wine leaves DWM thumbnails unimplemented.
+
+Build from the repository root with the .NET 10 SDK and the host's X11, XComposite and XRender libraries.
+
+```bash
+dotnet publish src/Eve-O-Preview/Eve-O-Preview.csproj -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true -p:UsedAvaloniaProducts= -o src/bin/wine-preview
+dotnet publish src/Eve-O-Preview.X11Capture -c Release -r linux-x64 --self-contained true -o src/bin/x11-capture
+cd src/bin/wine-preview
+../x11-capture/Eve-O-Preview.X11Capture wine './EVE-O Preview.exe' --verbose
+```
+
+Set `WINEPREFIX` to EVE's prefix before launching. For Steam, set `STEAM_COMPAT_LAUNCHER_SERVICE=proton %command%` and run the companion inside EVE's container via [Valve's launcher service](https://github.com/ValveSoftware/Proton/blob/proton_11.0/docs/DEBUGGING-LINUX.md#getting-shell-inside-of-the-steam-runtime).
+
+Visible thumbnails target 30 FPS independently of discovery and retain the last frame when a client is minimized or capture fails. Names and stats render inside the thumbnail because Wine's transparent overlay HWND can cover the image. Enhanced graphics enables the existing Avalonia pulse and shake animations. Compatibility graphics retains the inline title and stats.
+
+For a desktop check, cover a running DX11 client, resize it, minimize and restore it, then use **Test visual alert** with Enhanced graphics selected. Verify the image continues updating through focus changes and the alert leaves the title and thumbnail position intact.
 
 ## Focus, switching, and prediction
 
