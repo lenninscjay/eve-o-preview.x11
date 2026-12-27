@@ -2,11 +2,24 @@
 
 Keep an eye on your EVE characters and switch between them with a click or a hotkey. Arrange live previews, build character cycling groups, and tune frame rates and audio for your fleet.
 
-**Every feature is free.** Available on Windows today.
+**Every feature is free.** Available on Windows, with experimental Linux compatibility in this branch.
 
 [Download EVE-O Preview](https://github.com/EveOPlus/eve-o-preview/releases/latest) · [Join Discord](https://discord.gg/HzQHBtTEcB) · [Report a bug](https://github.com/EveOPlus/eve-o-preview/issues)
 
 *This guide follows the current source; an older release may have the previous interface. Check your release notes when updating.*
+
+## Linux compatibility (Wine / Proton)
+
+Experimental support in this branch targets X11 and XWayland, with feature parity with upstream as the goal.
+
+- Native Linux companion captures individual EVE windows with XComposite/XRender, including when obscured.
+- Live thumbnails target 30 FPS, scale before transfer, and retain the last valid frame when minimized or capture fails.
+- Inline overlays preserve character names, stats, highlights and visual alerts without Wine's separate transparent overlay window.
+- X11 window-manager activation fallback supports click and hotkey switching when Wine cannot set foreground focus.
+- Software rendering and redirection surfaces address Wine menu and dropdown compatibility.
+- Existing profiles, layouts, cycling, regions and controls are reused. The original Windows rendering path remains the default; Linux support is opt-in through the companion.
+
+[Build and launch instructions](src/docs/ai/windows-and-thumbnails.md#wine-and-xwayland-capture) · Native Wayland and exclusive fullscreen are out of scope; Robin-dependent features and Windows regression testing still require validation.
 
 [Quick start](#start-here) | [Find a setting](#find-what-you-need) | [Cycling](#cycle-through-your-fleet) | [Themes](#themes-and-right-click-menus) | [Backups](#profiles-backups-and-updates) | [Troubleshooting](#troubleshooting-and-help)
 
@@ -19,7 +32,7 @@ Keep an eye on your EVE characters and switch between them with a click or a hot
 5. Click a character's preview to switch to that client. Right-click a preview and choose **Move**, **Resize all**, or **Resize > Resize individual** to arrange it.
 6. Open **Previews & layout** to adjust size, titles and highlights. Open **Switching & hotkeys** to set up a character cycle.
 
-Use a Windows x64 system supported by .NET 10. EVE-O Preview requires Windows; Linux and macOS are not supported.
+For the standard Windows release, use a Windows x64 system supported by .NET 10. For this branch's experimental Linux support, see [Linux compatibility](#linux-compatibility-wine--proton). macOS is not supported.
 
 **Already using EVE-O?** Back up your [profiles and global settings](#profiles-backups-and-updates), exit the old copy completely, then extract the new release. Use **Appearance → Legacy** for the familiar compact layout.
 
